@@ -106,6 +106,22 @@ export function resolveCardGreeting(content: RoleCardContent, greetingIndex: num
   return all[safeIndex] ?? all[0]!;
 }
 
+export const DEFAULT_LOREBOOK_SCAN_DEPTH = 4;
+
+function locateLorebookHit(
+  keyword: string,
+  current: string,
+  history: readonly string[],
+): NonNullable<HitLorebookDebugItem['source']> {
+  if (current.includes(keyword)) return { kind: 'current' };
+
+  for (let distance = 1; distance <= history.length; distance++) {
+    if (history[history.length - distance]?.includes(keyword)) return { kind: 'history', distance };
+  }
+
+  return { kind: 'cross_message' };
+}
+
 export function scanHitLorebookEntries(
   lorebooks: readonly PlaytestLorebookInput[],
   scanText: string,
@@ -116,13 +132,14 @@ export function scanHitLorebookEntries(
 } {
   const hits: HitLorebookDebugItem[] = [];
   const injectedContents: string[] = [];
+  const current = scanText.toLowerCase();
 
   for (const lb of lorebooks) {
-    const scanDepth = lb.scanDepth ?? 4;
-    const recentHistory = history.slice(Math.max(0, history.length - scanDepth));
-    const lowerScan = [...recentHistory.map((message) => message.content), scanText]
-      .join('\n')
-      .toLowerCase();
+    const scanDepth = lb.scanDepth ?? DEFAULT_LOREBOOK_SCAN_DEPTH;
+    const recentHistory = history
+      .slice(Math.max(0, history.length - scanDepth))
+      .map((message) => message.content.toLowerCase());
+    const lowerScan = [...recentHistory, current].join('\n');
     for (const entry of lb.entries) {
       if (!entry.enabled || !entry.content.trim()) {
         continue;
@@ -152,6 +169,7 @@ export function scanHitLorebookEntries(
           keys: entry.keys,
           mode: 'green_keyword',
           matchedKeyword: matchedKey,
+          source: locateLorebookHit(matchedKey.trim().toLowerCase(), current, recentHistory),
         });
         injectedContents.push(
           `[触发词条(${matchedKey}) · ${entry.comment || entry.uid}] ${entry.content}`,

@@ -144,6 +144,26 @@ describe('Playtest sandbox, locked fields & refine/compress', () => {
 
     const scanned = scanHitLorebookEntries(lorebooks, '请拔出妖刀无尾展示一下');
     expect(scanned.hits.map((h) => h.mode)).toEqual(['blue_constant', 'green_keyword']);
+    expect(scanned.hits[1]).toMatchObject({ matchedKeyword: '无尾', source: { kind: 'current' } });
+
+    const [book] = lorebooks;
+    const history = [{ content: '无尾' }, { content: '其他消息' }];
+    const byDepth = scanHitLorebookEntries([
+      { ...book!, id: 'shallow', scanDepth: 1 },
+      { ...book!, id: 'deep', scanDepth: 2 },
+    ], '继续', history);
+    expect(byDepth.hits.map((hit) => [hit.lorebookId, hit.uid, hit.source])).toEqual([
+      ['shallow', 'u1', undefined],
+      ['deep', 'u1', undefined],
+      ['deep', 'u2', { kind: 'history', distance: 2 }],
+    ]);
+
+    const crossMessageBook = {
+      ...book!,
+      entries: [{ ...book!.entries[1]!, keys: ['刀\n无尾'] }],
+    };
+    expect(scanHitLorebookEntries([crossMessageBook], '无尾', [{ content: '刀' }]).hits[0])
+      .toMatchObject({ matchedKeyword: '刀\n无尾', source: { kind: 'cross_message' } });
 
     let capturedSystemPrompt = '';
     const mockLlm: LlmCompletionPort = async (req) => {
