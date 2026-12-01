@@ -32,7 +32,6 @@ import {
   resolveProviderBaseUrl,
   runPlaytestTurn,
   scanHitLorebookEntries,
-  DEFAULT_LOREBOOK_SCAN_DEPTH,
   switchActiveTrpgSystem,
   toCharaCardV3,
   trpgSystemToCardType,
@@ -72,7 +71,7 @@ import { guardPermission, sendCoreError, type AppEnv } from '../middleware/auth.
 import { saveCardRevisionSnapshot } from './card-revisions.js';
 import { serializeCardRow } from './cards.js';
 import { loadRuntimeServiceConfig, loadScopedFetch, resolveScopedFetch } from './config.js';
-import { loadLinkedLorebooksForCard } from './lorebooks.js';
+import { loadLinkedLorebooksForCard, loadPlaytestLorebooks } from './lorebooks.js';
 import { findAuthorizedPlaytestSession, persistPlaytestSessionTurn } from './playtest.js';
 import { publishSyncEvent } from './sync.js';
 
@@ -966,16 +965,6 @@ async function preparePlaytest(
     : input.history;
 
   return { row, existingSession, actorUserId, history };
-}
-
-async function loadPlaytestLorebooks(ctx: ServerContext, cardId: string) {
-  const rows = await loadLinkedLorebooksForCard(ctx, cardId);
-  return rows.map((lb) => ({
-    id: lb.id,
-    name: lb.name,
-    scanDepth: lb.scanDepth ?? DEFAULT_LOREBOOK_SCAN_DEPTH,
-    entries: parseJsonArray<LorebookEntry>(lb.entriesJson),
-  }));
 }
 
 cardM1Routes.post('/cards/:id/playtest/preview', zValidator('json', PlaytestLorebookPreviewRequestSchema), async (c) => {

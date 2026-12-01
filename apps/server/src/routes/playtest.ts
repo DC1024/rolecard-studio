@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { zValidator } from '@hono/zod-validator';
+import { scanHitLorebookEntries } from '@rolecard/core';
 import {
+  SavePlaytestCaseSchema,
   UpdatePlaytestSessionSchema,
+  type PlaytestCaseRun,
+  type PlaytestCaseTarget,
   type PlaytestRequest,
   type PlaytestResponse,
   type PlaytestSessionDto,
@@ -10,10 +14,11 @@ import {
   type PlaytestTrpgMode,
 } from '@rolecard/shared';
 import { and, desc, eq } from 'drizzle-orm';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { getNow, type ServerContext } from '../context.js';
-import { playtestSessions, roleCards } from '../db/schema.js';
+import { playtestCases, playtestSessions, roleCards } from '../db/schema.js';
 import { guardPermission, type AppEnv } from '../middleware/auth.js';
+import { loadPlaytestLorebooks } from './lorebooks.js';
 
 export const playtestRoutes = new Hono<AppEnv>();
 
@@ -165,6 +170,98 @@ export async function persistPlaytestSessionTurn(
   });
   return sessionId;
 }
+
+const casesPath = '/cards/:id/playtest/cases';
+
+async function prepareCases(c: Context<AppEnv>, cardId: string) {
+  const denied = guardPermission(c, 'playtest:use');
+  if (denied) return denied;
+  const actor = c.get('actor');
+  if (!actor) return c.json({ error: { code: 'UNAUTHENTICATED', message: '请登录后使用试聊用例' } }, 401);
+  const ctx = c.get('ctx');
+  const [card] = await ctx.db.select({ id: roleCards.id }).from(roleCards).where(eq(roleCards.id, cardId)).limit(1);
+  if (!card) return c.json({ error: { code: 'CARD_NOT_FOUND', message: '角色卡不存在' } }, 404);
+  return { ctx, userId: actor.userId };
+}
+
+function caseTargets(books: Awaited<ReturnType<typeof loadPlaytestLorebooks>>): PlaytestCaseTarget[] {
+  return books.flatMap((book) => book.entries.map((entry) => ({
+    lorebookId: book.id,
+    uid: entry.uid,
+    label: `${book.name} · ${entry.comment || entry.uid}`,
+  })));
+}
+
+function targetKey(target: Pick<PlaytestCaseTarget, 'lorebookId' | 'uid'>) {
+  return JSON.stringify([target.lorebookId, target.uid]);
+}
+
+function ownedCase(cardId: string, userId: string, caseId: string) {
+  return and(eq(playtestCases.cardId, cardId), eq(playtestCases.userId, userId), eq(playtestCases.id, caseId));
+}
+
+playtestRoutes.get(casesPath, async (c) => {
+  const cardId = c.req.param('id');
+  const prepared = await prepareCases(c, cardId);
+  if (prepared instanceof Response) return prepared;
+  const { ctx, userId } = prepared;
+  const cases = await ctx.db.select({ id: playtestCases.id, title: playtestCases.title, createdAt: playtestCases.createdAt })
+    .from(playtestCases).where(and(eq(playtestCases.cardId, cardId), eq(playtestCases.userId, userId)))
+    .orderBy(desc(playtestCases.createdAt), desc(playtestCases.id));
+  const targets = caseTargets(await loadPlaytestLorebooks(ctx, cardId));
+  return c.json({ cases, targets });
+});
+
+playtestRoutes.post(casesPath, zValidator('json', SavePlaytestCaseSchema), async (c) => {
+  const cardId = c.req.param('id');
+  const prepared = await prepareCases(c, cardId);
+  if (prepared instanceof Response) return prepared;
+  const { ctx, userId } = prepared;
+  const { title, input, assertions } = c.req.valid('json');
+  const targets = new Set(caseTargets(await loadPlaytestLorebooks(ctx, cardId)).map(targetKey));
+  const requested = assertions.map(targetKey);
+  if (new Set(requested).size !== requested.length || requested.some((key) => !targets.has(key))) {
+    return c.json({ error: { code: 'INVALID_CASE_TARGETS', message: '断言目标必须属于当前角色的世界书，且不能重复' } }, 400);
+  }
+  const saved = { id: randomUUID(), title, createdAt: getNow(ctx).toISOString() };
+  await ctx.db.insert(playtestCases).values({ ...saved, cardId, userId, inputJson: JSON.stringify(input), assertionsJson: JSON.stringify(assertions) });
+  return c.json({ case: saved }, 201);
+});
+
+playtestRoutes.post(`${casesPath}/:caseId/run`, async (c) => {
+  const { id: cardId, caseId } = c.req.param();
+  const prepared = await prepareCases(c, cardId);
+  if (prepared instanceof Response) return prepared;
+  const { ctx, userId } = prepared;
+  const [saved] = await ctx.db.select().from(playtestCases).where(ownedCase(cardId, userId, caseId)).limit(1);
+  if (!saved) return c.json({ error: { code: 'CASE_NOT_FOUND', message: '试聊用例不存在' } }, 404);
+
+  const { input, assertions } = SavePlaytestCaseSchema.parse({
+    title: saved.title,
+    input: JSON.parse(saved.inputJson) as unknown,
+    assertions: JSON.parse(saved.assertionsJson) as unknown,
+  });
+  const books = await loadPlaytestLorebooks(ctx, cardId);
+  const targets = new Map(caseTargets(books).map((target) => [targetKey(target), target.label]));
+  const { hits } = scanHitLorebookEntries(books, input.message, input.history);
+  const hitKeys = new Set(hits.map(targetKey));
+  return c.json<PlaytestCaseRun>({ results: assertions.map((assertion) => {
+    const key = targetKey(assertion);
+    const label = targets.get(key);
+    const passed = hitKeys.has(key) === (assertion.expected === 'hit');
+    return { ...assertion, label: label ?? assertion.uid, status: label === undefined ? 'missing' : passed ? 'passed' : 'failed' };
+  }) });
+});
+
+playtestRoutes.delete(`${casesPath}/:caseId`, async (c) => {
+  const { id: cardId, caseId } = c.req.param();
+  const prepared = await prepareCases(c, cardId);
+  if (prepared instanceof Response) return prepared;
+  const { ctx, userId } = prepared;
+  const [deleted] = await ctx.db.delete(playtestCases).where(ownedCase(cardId, userId, caseId)).returning({ id: playtestCases.id });
+  if (!deleted) return c.json({ error: { code: 'CASE_NOT_FOUND', message: '试聊用例不存在' } }, 404);
+  return c.json({ ok: true });
+});
 
 playtestRoutes.get('/cards/:id/playtest/sessions', async (c) => {
   const denied = guardPermission(c, 'card:read');

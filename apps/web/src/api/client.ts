@@ -27,6 +27,10 @@ import type {
   LorebookEntry,
   MaskedServiceConfig,
   NotificationChannelDto,
+  PlaytestCaseRun,
+  PlaytestCaseSummary,
+  PlaytestCaseTarget,
+  SavePlaytestCaseRequest,
   PlaytestLorebookPreviewRequest,
   PlaytestLorebookPreviewResponse,
   PlaytestRequest,
@@ -662,6 +666,29 @@ export const api = {
     return requestJson(`/cards/${encodeURIComponent(id)}/playtest/preview`, {
       method: 'POST',
       body: JSON.stringify(input),
+    });
+  },
+
+  listPlaytestCases(cardId: string): Promise<{ cases: PlaytestCaseSummary[]; targets: PlaytestCaseTarget[] }> {
+    return requestJson(`/cards/${encodeURIComponent(cardId)}/playtest/cases`);
+  },
+
+  savePlaytestCase(cardId: string, input: SavePlaytestCaseRequest): Promise<{ case: PlaytestCaseSummary }> {
+    return requestJson(`/cards/${encodeURIComponent(cardId)}/playtest/cases`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  runPlaytestCase(cardId: string, caseId: string): Promise<PlaytestCaseRun> {
+    return requestJson(`/cards/${encodeURIComponent(cardId)}/playtest/cases/${encodeURIComponent(caseId)}/run`, {
+      method: 'POST',
+    });
+  },
+
+  deletePlaytestCase(cardId: string, caseId: string): Promise<{ ok: boolean }> {
+    return requestJson(`/cards/${encodeURIComponent(cardId)}/playtest/cases/${encodeURIComponent(caseId)}`, {
+      method: 'DELETE',
     });
   },
 

@@ -163,6 +163,27 @@ describe('M2 Server Integration: Lorebooks, Legacy Import, Playtest Triggers & P
       ],
     });
     expect((await preview({ message, sessionId: 'missing' })).status).toBe(404);
+    const casesUrl = `${playtestUrl}/cases`;
+    const caseHeaders = { 'Content-Type': 'application/json', Cookie: cookie };
+    const green = previewData.lorebooks[0]!.hits.find((hit) => hit.mode === 'green_keyword')!;
+    const input = { message };
+    const saveCase = (expected: 'hit' | 'miss') => app.request(casesUrl, {
+      method: 'POST', headers: caseHeaders,
+      body: JSON.stringify({ title: `水炮-${expected}`, input, assertions: [{ lorebookId: green.lorebookId, uid: green.uid, expected }] }),
+    });
+    for (const expected of ['hit', 'miss'] as const) {
+      const saved = await saveCase(expected);
+      expect(saved.status).toBe(201);
+      const { case: item } = (await saved.json()) as { case: { id: string } };
+      const run = () => app.request(`${casesUrl}/${item.id}/run`, { method: 'POST', headers: caseHeaders });
+      const first = await run();
+      expect(first.status).toBe(200);
+      const result = await first.json();
+      expect(result).toMatchObject({ results: [{ status: expected === 'hit' ? 'passed' : 'failed' }] });
+      expect(await (await run()).json()).toEqual(result);
+      expect((await app.request(`${casesUrl}/${item.id}`, { method: 'DELETE', headers: caseHeaders })).status).toBe(200);
+      expect((await run()).status).toBe(404);
+    }
     expect((await configureModel()).status).toBe(200);
 
     // Playtest mentioning "蓄水炮" -> should hit both blue_constant & green_keyword!

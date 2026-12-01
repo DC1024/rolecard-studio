@@ -27,12 +27,14 @@ import {
 } from 'lucide-react';
 import { api, type RoleCardDto } from '../api/client';
 import { extractCardTrpgSystems } from '../utils/trpg';
+import { PlaytestCases } from './PlaytestCases';
 
 interface PlaytestPanelProps {
   cards: RoleCardDto[];
   selectedCard: RoleCardDto | null;
   canPlaytest: boolean;
   canUpdate: boolean;
+  caseOwnerId?: string;
   onSelectCard: (card: RoleCardDto) => void;
   onCardUpdated: (card: RoleCardDto, banner?: string) => void;
   onNotify?: (message: string, kind?: 'success' | 'info' | 'error') => void;
@@ -101,6 +103,7 @@ export function PlaytestPanel({
   selectedCard,
   canPlaytest,
   canUpdate,
+  caseOwnerId,
   onSelectCard,
   onCardUpdated,
   onNotify,
@@ -130,6 +133,7 @@ export function PlaytestPanel({
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const previewRequestId = useRef(0);
+  const [casesOpen, setCasesOpen] = useState(false);
 
   useLayoutEffect(() => {
     setPreview(null);
@@ -891,6 +895,26 @@ export function PlaytestPanel({
             </div>
           )}
         </form>
+        {canPlaytest && caseOwnerId && (
+          <div className="border-t border-line-subtle">
+            <button type="button" aria-expanded={casesOpen} onClick={() => setCasesOpen(!casesOpen)} className="m-3 rounded-sm border border-line bg-surface px-2 py-1 text-xs text-content-primary hover:bg-subtle">
+              试聊用例
+            </button>
+            {casesOpen && (
+              <PlaytestCases
+                key={JSON.stringify([caseOwnerId, selectedCard.id])}
+                cardId={selectedCard.id}
+                draft={inputText.trim() && !sending && !loadingSessions && !loadingSessionId ? {
+                  message: inputText.trim(),
+                  history: messages.slice(-200).map(({ role, content }) => ({ role, content })),
+                  userName: userName.trim() || '旅行者',
+                  userPersona: userPersona.trim(),
+                  greetingIndex,
+                } : null}
+              />
+            )}
+          </div>
+        )}
       </div>
     </section>
   );

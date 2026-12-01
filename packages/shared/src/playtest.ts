@@ -107,6 +107,33 @@ export const PlaytestLorebookPreviewRequestSchema = PlaytestRequestSchema.pick({
 });
 export type PlaytestLorebookPreviewRequest = z.input<typeof PlaytestLorebookPreviewRequestSchema>;
 
+export const SavePlaytestCaseSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  input: PlaytestRequestSchema.pick({ message: true, history: true, userName: true, userPersona: true, greetingIndex: true }),
+  assertions: z.array(z.object({
+    lorebookId: z.string().min(1),
+    uid: z.string().min(1),
+    expected: z.enum(['hit', 'miss']),
+  })).min(1).max(50),
+});
+export type SavePlaytestCaseRequest = z.infer<typeof SavePlaytestCaseSchema>;
+export interface PlaytestCaseTarget {
+  lorebookId: string;
+  uid: string;
+  label: string;
+}
+export interface PlaytestCaseSummary {
+  id: string;
+  title: string;
+  createdAt: string;
+}
+export interface PlaytestCaseRun {
+  results: (SavePlaytestCaseRequest['assertions'][number] & {
+    status: 'passed' | 'failed' | 'missing';
+    label: string;
+  })[];
+}
+
 export interface PlaytestLorebookPreviewResponse {
   lorebooks: {
     id: string;
