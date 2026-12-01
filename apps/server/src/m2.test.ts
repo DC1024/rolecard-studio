@@ -219,6 +219,20 @@ describe('M2 Server Integration: Lorebooks, Legacy Import, Playtest Triggers & P
     expect(exportV3Res.status).toBe(200);
     const v3Payload = (await exportV3Res.json()) as { data: { character_book?: { entries: unknown[] } } };
     expect(v3Payload.data.character_book?.entries.length).toBe(2);
+    const exportUrl = `/api/v1/cards/${imported.card.id}/export`;
+    const exportOptions = { headers: { Cookie: cookie } };
+    const pngPreflight = await app.request(`${exportUrl}/preflight?format=tavern_png`, exportOptions);
+    const pngDownload = await app.request(`${exportUrl}?format=tavern_png`, exportOptions);
+    expect(pngPreflight.status).toBe(200);
+    expect(pngDownload.status).toBe(200);
+    expect(await pngPreflight.json()).toEqual({ format: 'tavern_png', imageSource: 'default', lorebookEntryCount: 2 });
+    const foundryPreflight = await app.request(`${exportUrl}/preflight?format=foundry_dnd5e_json`, exportOptions);
+    const foundryDownload = await app.request(`${exportUrl}?format=foundry_dnd5e_json`, exportOptions);
+    expect(foundryPreflight.status).toBe(200);
+    expect(foundryDownload.status).toBe(200);
+    expect(await foundryPreflight.json()).toMatchObject({
+      format: 'foundry_dnd5e_json', imagePath: (await foundryDownload.json() as { img: string }).img, hasDnd5eData: false,
+    });
 
     // Also test PNG import + embedded lorebook auto-creation
     const pngBuf = embedCardIntoPng(

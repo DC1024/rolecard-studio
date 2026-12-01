@@ -11,6 +11,7 @@ import {
   createOpenAiCompatibleLlmPort,
   detectImageMagicBytes,
   embedCardIntoPng,
+  extractTrpgSystems,
   exportCardToFoundryDnd5eActor,
   exportCardToMarkdown,
   exportCardToTrpgSheetHtml,
@@ -43,6 +44,7 @@ import {
   CardImageUploadSchema,
   estimateCardTokens,
   ExportFormatSchema,
+  type ExportPreflightResult,
   GenerateCardFieldRequestSchema,
   GenerateTrpgStatsSchema,
   type LorebookEntry,
@@ -730,6 +732,59 @@ cardM1Routes.post('/cards/:id/compress', zValidator('json', CompressRequestSchem
   });
 });
 
+type ExportCardRow = typeof roleCards.$inferSelect;
+
+function selectFoundryImage(row: ExportCardRow) {
+  if (row.tokenImageUrl) return { source: 'token' as const, url: row.tokenImageUrl };
+  if (row.imageUrl) return { source: 'portrait' as const, url: row.imageUrl };
+  return { source: 'default' as const, url: null };
+}
+
+async function loadCcv3Portrait(ctx: ServerContext, url: string | null) {
+  const uploaded = await resolveUploadBuffer(ctx, url);
+  return uploaded && detectImageMagicBytes(uploaded) === 'png' ? uploaded : null;
+}
+
+async function loadCcv3Worldbook(ctx: ServerContext, cardId: string) {
+  const rows = await loadLinkedLorebooksForCard(ctx, cardId);
+  return mergeLorebooksToCharacterBook(rows.map((lb) => ({
+    name: lb.name,
+    description: lb.description,
+    scanDepth: lb.scanDepth,
+    tokenBudget: lb.tokenBudget,
+    recursiveScanning: lb.recursiveScanning,
+    entries: parseJsonArray<LorebookEntry>(lb.entriesJson),
+  })));
+}
+
+cardM1Routes.get('/cards/:id/export/preflight', async (c) => {
+  const denied = guardPermission(c, 'card:export');
+  if (denied) return denied;
+
+  const format = c.req.query('format');
+  if (format !== 'tavern_png' && format !== 'foundry_dnd5e_json') {
+    return c.json({ error: { code: 'INVALID_EXPORT_FORMAT', message: '此格式暂不支持预检' } }, 400);
+  }
+  const id = c.req.param('id');
+  const ctx = c.get('ctx');
+  const [row] = await ctx.db.select().from(roleCards).where(eq(roleCards.id, id)).limit(1);
+  if (!row) return c.json({ error: { code: 'CARD_NOT_FOUND', message: '角色卡不存在' } }, 404);
+
+  if (format === 'tavern_png') {
+    const [portrait, book] = await Promise.all([loadCcv3Portrait(ctx, row.imageUrl), loadCcv3Worldbook(ctx, id)]);
+    return c.json<ExportPreflightResult>({ format, imageSource: portrait ? 'portrait' : 'default', lorebookEntryCount: book?.entries.length ?? 0 });
+  }
+
+  const content = JSON.parse(row.contentJson) as RoleCardContent;
+  const image = selectFoundryImage(row);
+  const actor = exportCardToFoundryDnd5eActor(content, { cardType: row.cardType, imageUrl: image.url });
+  const { systems } = extractTrpgSystems(content, row.cardType);
+  return c.json<ExportPreflightResult>({
+    format, imageSource: image.source, imagePath: String(actor.img),
+    hasDnd5eData: Object.keys(systems.dnd5e ?? {}).length > 0,
+  });
+});
+
 cardM1Routes.get('/cards/:id/export', async (c) => {
   const denied = guardPermission(c, 'card:export');
   if (denied) return denied;
@@ -792,7 +847,7 @@ cardM1Routes.get('/cards/:id/export', async (c) => {
       cardType: row.cardType,
       workName: row.workName,
       version: row.version,
-      imageUrl: row.tokenImageUrl || row.imageUrl,
+      imageUrl: selectFoundryImage(row).url,
     });
     c.header('Content-Type', 'application/json; charset=utf-8');
     c.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
@@ -842,17 +897,7 @@ cardM1Routes.get('/cards/:id/export', async (c) => {
     return c.body(sheetHtml);
   }
 
-  const linkedBookRows = await loadLinkedLorebooksForCard(ctx, id);
-  const characterBook = mergeLorebooksToCharacterBook(
-    linkedBookRows.map((lb) => ({
-      name: lb.name,
-      description: lb.description,
-      scanDepth: lb.scanDepth,
-      tokenBudget: lb.tokenBudget,
-      recursiveScanning: lb.recursiveScanning,
-      entries: parseJsonArray<LorebookEntry>(lb.entriesJson),
-    })),
-  );
+  const characterBook = await loadCcv3Worldbook(ctx, id);
 
   const v3Card = toCharaCardV3(content, {
     version: row.version,
@@ -868,11 +913,7 @@ cardM1Routes.get('/cards/:id/export', async (c) => {
   }
 
   // tavern_png
-  const uploadedBuf = await resolveUploadBuffer(ctx, row.imageUrl);
-  const basePng =
-    uploadedBuf && detectImageMagicBytes(uploadedBuf) === 'png'
-      ? uploadedBuf
-      : createDefaultPortraitPng();
+  const basePng = (await loadCcv3Portrait(ctx, row.imageUrl)) ?? createDefaultPortraitPng();
 
   const embedded = embedCardIntoPng(basePng, v3Card);
   if (!embedded.ok) {

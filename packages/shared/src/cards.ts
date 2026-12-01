@@ -151,6 +151,12 @@ export const CardRevisionSummarySchema = z.object({
 });
 export type CardRevisionSummary = z.infer<typeof CardRevisionSummarySchema>;
 
+export type ExportPreflightFormat = 'tavern_png' | 'foundry_dnd5e_json';
+
+export type ExportPreflightResult =
+  | { format: 'tavern_png'; imageSource: 'portrait' | 'default'; lorebookEntryCount: number }
+  | { format: 'foundry_dnd5e_json'; imageSource: 'token' | 'portrait' | 'default'; imagePath: string; hasDnd5eData: boolean };
+
 export interface CardRevisionComparison {
   currentVersion: number;
   changes: {
