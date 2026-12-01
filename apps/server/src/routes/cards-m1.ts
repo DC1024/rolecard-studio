@@ -951,6 +951,7 @@ cardM1Routes.post('/cards/:id/playtest', zValidator('json', PlaytestRequestSchem
   const playtestLorebooks = linkedBookRows.map((lb) => ({
     id: lb.id,
     name: lb.name,
+    scanDepth: lb.scanDepth,
     entries: parseJsonArray<LorebookEntry>(lb.entriesJson),
   }));
 
@@ -961,7 +962,7 @@ cardM1Routes.post('/cards/:id/playtest', zValidator('json', PlaytestRequestSchem
     );
     effectiveHistory = stored
       .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
-      .slice(-40)
+      .slice(-50)
       .map((m) => ({ role: m.role, content: m.content }));
   }
 

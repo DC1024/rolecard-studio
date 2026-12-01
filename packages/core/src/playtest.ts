@@ -30,6 +30,7 @@ import {
 export interface PlaytestLorebookInput {
   id: string;
   name: string;
+  scanDepth?: number;
   entries: LorebookEntry[];
 }
 
@@ -108,15 +109,20 @@ export function resolveCardGreeting(content: RoleCardContent, greetingIndex: num
 export function scanHitLorebookEntries(
   lorebooks: readonly PlaytestLorebookInput[],
   scanText: string,
+  history: readonly { content: string }[] = [],
 ): {
   hits: HitLorebookDebugItem[];
   injectedContents: string[];
 } {
-  const lowerScan = scanText.toLowerCase();
   const hits: HitLorebookDebugItem[] = [];
   const injectedContents: string[] = [];
 
   for (const lb of lorebooks) {
+    const scanDepth = lb.scanDepth ?? 4;
+    const recentHistory = history.slice(Math.max(0, history.length - scanDepth));
+    const lowerScan = [...recentHistory.map((message) => message.content), scanText]
+      .join('\n')
+      .toLowerCase();
     for (const entry of lb.entries) {
       if (!entry.enabled || !entry.content.trim()) {
         continue;
@@ -166,12 +172,11 @@ export async function runPlaytestTurn(
   const greetingText = replaceCardPlaceholders(rawGreeting, card.name, request.userName);
 
   const windowedHistory = request.history.slice(-40);
-  const recentText = [
-    ...windowedHistory.slice(-4).map((h) => h.content),
+  const { hits, injectedContents } = scanHitLorebookEntries(
+    deps.lorebooks ?? [],
     request.message,
-  ].join('\n');
-
-  const { hits, injectedContents } = scanHitLorebookEntries(deps.lorebooks ?? [], recentText);
+    request.history,
+  );
 
   const systemParts: string[] = [
     `你现在正在扮演角色「${card.name}」。`,
