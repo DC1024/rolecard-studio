@@ -14,6 +14,12 @@ export type PlaytestTrpgSystem = z.infer<typeof PlaytestTrpgSystemSchema>;
 export const PlaytestTrpgModeSchema = z.enum(['auto', 'coc7e', 'dnd5e', 'none']);
 export type PlaytestTrpgMode = z.infer<typeof PlaytestTrpgModeSchema>;
 
+const LorebookHitSourceSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('current') }),
+  z.object({ kind: z.literal('history'), distance: z.number().int().min(1) }),
+  z.object({ kind: z.literal('cross_message') }),
+]);
+
 export const HitLorebookDebugItemSchema = z.object({
   lorebookId: z.string(),
   lorebookName: z.string(),
@@ -22,6 +28,7 @@ export const HitLorebookDebugItemSchema = z.object({
   keys: z.array(z.string()),
   mode: z.enum(['blue_constant', 'green_keyword']),
   matchedKeyword: z.string().optional(),
+  source: LorebookHitSourceSchema.optional(),
 });
 
 export const PlaytestMessageDebugSchema = z.object({
@@ -91,14 +98,22 @@ export const PlaytestRequestSchema = z.object({
 });
 export type PlaytestRequest = z.infer<typeof PlaytestRequestSchema>;
 
-export interface HitLorebookDebugItem {
-  lorebookId: string;
-  lorebookName: string;
-  uid: string;
-  comment: string;
-  keys: string[];
-  mode: 'blue_constant' | 'green_keyword';
-  matchedKeyword?: string;
+export type HitLorebookDebugItem = z.infer<typeof HitLorebookDebugItemSchema>;
+
+export const PlaytestLorebookPreviewRequestSchema = PlaytestRequestSchema.pick({
+  message: true,
+  history: true,
+  sessionId: true,
+});
+export type PlaytestLorebookPreviewRequest = z.input<typeof PlaytestLorebookPreviewRequestSchema>;
+
+export interface PlaytestLorebookPreviewResponse {
+  lorebooks: {
+    id: string;
+    name: string;
+    scanDepth: number;
+    hits: HitLorebookDebugItem[];
+  }[];
 }
 
 export interface PlaytestResponse {
