@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { zValidator } from '@hono/zod-validator';
 import {
   buildThirdPersonLorebookEntry,
+  DEFAULT_LOREBOOK_SCAN_DEPTH,
   exportLorebookToSillyTavernJson,
 } from '@rolecard/core';
 import {
@@ -43,6 +44,16 @@ export async function loadLinkedLorebooksForCard(
   if (links.length === 0) return [];
   const ids = [...new Set(links.map((l) => l.lorebookId))];
   return ctx.db.select().from(lorebooks).where(inArray(lorebooks.id, ids));
+}
+
+export async function loadPlaytestLorebooks(ctx: ServerContext, cardId: string) {
+  const rows = await loadLinkedLorebooksForCard(ctx, cardId);
+  return rows.map((lb) => ({
+    id: lb.id,
+    name: lb.name,
+    scanDepth: lb.scanDepth ?? DEFAULT_LOREBOOK_SCAN_DEPTH,
+    entries: parseJsonArray<LorebookEntry>(lb.entriesJson),
+  }));
 }
 
 async function hydrateLorebooks(

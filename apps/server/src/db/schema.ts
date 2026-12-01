@@ -279,6 +279,16 @@ export const roleCardRevisions = sqliteTable('role_card_revisions', {
   createdAt: text('created_at').notNull(),
 });
 
+export const playtestCases = sqliteTable('playtest_cases', {
+  id: text('id').primaryKey(),
+  cardId: text('card_id').notNull().references(() => roleCards.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull(),
+  title: text('title').notNull(),
+  inputJson: text('input_json').notNull(),
+  assertionsJson: text('assertions_json').notNull(),
+  createdAt: text('created_at').notNull(),
+});
+
 export const playtestSessions = sqliteTable('playtest_sessions', {
   id: text('id').primaryKey(),
   cardId: text('card_id')

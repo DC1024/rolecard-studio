@@ -321,6 +321,7 @@ function StudioApp() {
               selectedCard={selectedCard}
               canPlaytest={hasPerm('playtest:use')}
               canUpdate={hasPerm('card:update')}
+              caseOwnerId={auth?.user?.id}
               onSelectCard={setSelectedCard}
               onCardUpdated={handleCardUpdated}
               onNotify={showToast}

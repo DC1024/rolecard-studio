@@ -334,6 +334,17 @@ function initializeTables(sqlite: DatabaseSync): void {
 
     CREATE INDEX IF NOT EXISTS idx_role_card_revisions_card ON role_card_revisions(card_id, created_at DESC);
 
+    CREATE TABLE IF NOT EXISTS playtest_cases (
+      id TEXT PRIMARY KEY,
+      card_id TEXT NOT NULL REFERENCES role_cards(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      input_json TEXT NOT NULL,
+      assertions_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_playtest_cases_card_user ON playtest_cases(card_id, user_id, created_at DESC);
+
     CREATE TABLE IF NOT EXISTS playtest_sessions (
       id TEXT PRIMARY KEY,
       card_id TEXT NOT NULL REFERENCES role_cards(id) ON DELETE CASCADE,
