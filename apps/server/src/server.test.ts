@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { LlmCompletionPort } from '@rolecard/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
@@ -97,6 +98,10 @@ describe('RoleCard Studio Server M0 integration', () => {
       apiAccessMode: string;
     };
     expect(health.status).toBe('ok');
+    const manifest = JSON.parse(
+      readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'),
+    ) as { version: string };
+    expect(health).toHaveProperty('version', manifest.version);
     expect(health.siteAccessMode).toBe('public');
     expect(health.apiAccessMode).toBe('authenticated');
 

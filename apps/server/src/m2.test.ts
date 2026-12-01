@@ -118,6 +118,7 @@ describe('M2 Server Integration: Lorebooks, Legacy Import, Playtest Triggers & P
       body: JSON.stringify({
         name: '罗德岛本舰设定',
         description: '移动陆行舰常识',
+        scanDepth: 1,
         entries: [
           {
             uid: 'rhodes_base',
@@ -159,6 +160,21 @@ describe('M2 Server Integration: Lorebooks, Legacy Import, Playtest Triggers & P
     };
     expect(playData.hitLorebooks.some((h) => h.mode === 'blue_constant')).toBe(true);
     expect(playData.hitLorebooks.some((h) => h.mode === 'green_keyword')).toBe(true);
+
+    const shallowScan = await app.request(`/api/v1/cards/${imported.card.id}/playtest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        message: '最近怎么样？',
+        history: [
+          { role: 'user', content: '蓄水炮' },
+          { role: 'assistant', content: '上一次回复' },
+        ],
+      }),
+    });
+    expect(shallowScan.status).toBe(200);
+    const shallowData = (await shallowScan.json()) as typeof playData;
+    expect(shallowData.hitLorebooks.map((hit) => hit.mode)).toEqual(['blue_constant']);
 
     // Export CCV3 JSON -> should include linked character_book
     const exportV3Res = await app.request(

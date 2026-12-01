@@ -284,6 +284,18 @@ describe('M3 core evolution, sync & vision', () => {
     }
   });
 
+  it('accepts RoleCard webhook envelopes in the standalone bridge', async () => {
+    const bridge = new URL('../../../plugins/obsidian-rolecard-sync/webhook-bridge.mjs', import.meta.url);
+    const { verifyRoleCardWebhook } = await import(bridge.href);
+    const secret = 'synthetic-bridge-fixture';
+    const timestamp = '2026-11-15T00:00:00.000Z';
+    const body = '{"eventType":"card.evolved","targetId":"card-1","cursor":1}';
+    const signature = signWebhookPayload(secret, timestamp, body);
+    expect(verifyRoleCardWebhook(body, signature, secret, timestamp)).toBe(true);
+    expect(verifyRoleCardWebhook(body, signature, secret, '')).toBe(false);
+    expect(verifyRoleCardWebhook(body, signature, secret, '2026-11-16T00:00:00.000Z')).toBe(false);
+  });
+
   it('analyzes portrait via Vision and searches Wikimedia Commons images safely', async () => {
     const pngBase64 = createDefaultPortraitPng().toString('base64');
     const visionResult = await analyzePortraitWithVision(
