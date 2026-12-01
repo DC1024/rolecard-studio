@@ -69,15 +69,13 @@ describe('M2 Server Integration: Lorebooks, Legacy Import, Playtest Triggers & P
     expect(loginRes.status).toBe(200);
     const cookie = loginRes.headers.get('set-cookie')?.split(';')[0] ?? '';
 
-    // Save primary LLM config
-    const cfgRes = await app.request('/api/v1/config', {
+    const configureModel = () => app.request('/api/v1/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({
         primaryLlm: { provider: 'openai', apiKey: 'sk-test-1234', model: 'gpt-4o-mini' },
       }),
     });
-    expect(cfgRes.status).toBe(200);
 
     // Create a card via legacy V2 JSON import
     const v2Card = {
@@ -145,19 +143,56 @@ describe('M2 Server Integration: Lorebooks, Legacy Import, Playtest Triggers & P
     });
     expect(linkRes.status).toBe(200);
 
+    const playtestUrl = `/api/v1/cards/${imported.card.id}/playtest`;
+    const preview = (body: object) => app.request(`${playtestUrl}/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify(body),
+    });
+    const message = '你的蓄水炮装置最近运转正常吗？';
+    const previewRes = await preview({ message });
+    expect(previewRes.status).toBe(200);
+    const previewData = await previewRes.json() as import('@rolecard/shared').PlaytestLorebookPreviewResponse;
+    expect(previewData.lorebooks).toHaveLength(1);
+    expect(previewData.lorebooks[0]).toMatchObject({
+      id: lbData.lorebook.id,
+      scanDepth: 1,
+      hits: [
+        { mode: 'blue_constant' },
+        { mode: 'green_keyword', matchedKeyword: '蓄水炮', source: { kind: 'current' } },
+      ],
+    });
+    expect((await preview({ message, sessionId: 'missing' })).status).toBe(404);
+    expect((await configureModel()).status).toBe(200);
+
     // Playtest mentioning "蓄水炮" -> should hit both blue_constant & green_keyword!
     const playRes = await app.request(`/api/v1/cards/${imported.card.id}/playtest`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({
-        message: '你的蓄水炮装置最近运转正常吗？',
+        message,
         history: [],
       }),
     });
     expect(playRes.status).toBe(200);
     const playData = (await playRes.json()) as {
       hitLorebooks: { mode: string; uid: string }[];
+      sessionId: string;
     };
+    expect(playData.hitLorebooks).toEqual(previewData.lorebooks[0]?.hits);
+
+    const readSession = async () => {
+      const res = await app.request(`/api/v1/playtest/sessions/${playData.sessionId}`, {
+        headers: { Cookie: cookie },
+      });
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    const beforePreview = await readSession();
+    for (const draft of ['继续', message]) {
+      expect((await preview({ message: draft, sessionId: playData.sessionId })).status).toBe(200);
+    }
+    expect(await readSession()).toEqual(beforePreview);
     expect(playData.hitLorebooks.some((h) => h.mode === 'blue_constant')).toBe(true);
     expect(playData.hitLorebooks.some((h) => h.mode === 'green_keyword')).toBe(true);
 

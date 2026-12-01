@@ -30,6 +30,8 @@ import {
   regenerateRoleCard,
   resolveProviderBaseUrl,
   runPlaytestTurn,
+  scanHitLorebookEntries,
+  DEFAULT_LOREBOOK_SCAN_DEPTH,
   switchActiveTrpgSystem,
   toCharaCardV3,
   trpgSystemToCardType,
@@ -44,7 +46,10 @@ import {
   GenerateCardFieldRequestSchema,
   GenerateTrpgStatsSchema,
   type LorebookEntry,
+  PlaytestLorebookPreviewRequestSchema,
   PlaytestRequestSchema,
+  type PlaytestHistoryItem,
+  type PlaytestLorebookPreviewResponse,
   RefineCardRequestSchema,
   RegenerateCardRequestSchema,
   SearchCardSourcesRequestSchema,
@@ -56,7 +61,7 @@ import {
   type SourceEntry,
 } from '@rolecard/shared';
 import { eq } from 'drizzle-orm';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { getNow, type ServerContext } from '../context.js';
@@ -880,12 +885,11 @@ cardM1Routes.get('/cards/:id/export', async (c) => {
   return c.body(new Uint8Array(embedded.value));
 });
 
-cardM1Routes.post('/cards/:id/playtest', zValidator('json', PlaytestRequestSchema), async (c) => {
-  const denied = guardPermission(c, 'playtest:use');
-  if (denied) return denied;
-
-  const id = c.req.param('id');
-  const input = c.req.valid('json');
+async function preparePlaytest(
+  c: Context<AppEnv>,
+  id: string,
+  input: { sessionId?: string; history: PlaytestHistoryItem[] },
+) {
   const ctx = c.get('ctx');
   const actor = c.get('actor');
   const actorUserId = actor?.userId ?? 'guest';
@@ -912,6 +916,58 @@ cardM1Routes.post('/cards/:id/playtest', zValidator('json', PlaytestRequestSchem
       );
     }
   }
+
+  const history = input.history.length === 0 && existingSession
+    ? parseJsonArray<PlaytestHistoryItem>(existingSession.messagesJson)
+      .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+      .slice(-50)
+      .map(({ role, content }) => ({ role, content }))
+    : input.history;
+
+  return { row, existingSession, actorUserId, history };
+}
+
+async function loadPlaytestLorebooks(ctx: ServerContext, cardId: string) {
+  const rows = await loadLinkedLorebooksForCard(ctx, cardId);
+  return rows.map((lb) => ({
+    id: lb.id,
+    name: lb.name,
+    scanDepth: lb.scanDepth ?? DEFAULT_LOREBOOK_SCAN_DEPTH,
+    entries: parseJsonArray<LorebookEntry>(lb.entriesJson),
+  }));
+}
+
+cardM1Routes.post('/cards/:id/playtest/preview', zValidator('json', PlaytestLorebookPreviewRequestSchema), async (c) => {
+  const denied = guardPermission(c, 'playtest:use');
+  if (denied) return denied;
+
+  const id = c.req.param('id');
+  const input = c.req.valid('json');
+  const prepared = await preparePlaytest(c, id, input);
+  if (prepared instanceof Response) return prepared;
+
+  const books = await loadPlaytestLorebooks(c.get('ctx'), id);
+  const { hits } = scanHitLorebookEntries(books, input.message, prepared.history);
+  return c.json<PlaytestLorebookPreviewResponse>({
+    lorebooks: books.map(({ id: bookId, name, scanDepth }) => ({
+      id: bookId,
+      name,
+      scanDepth,
+      hits: hits.filter((hit) => hit.lorebookId === bookId),
+    })),
+  });
+});
+
+cardM1Routes.post('/cards/:id/playtest', zValidator('json', PlaytestRequestSchema), async (c) => {
+  const denied = guardPermission(c, 'playtest:use');
+  if (denied) return denied;
+
+  const id = c.req.param('id');
+  const input = c.req.valid('json');
+  const ctx = c.get('ctx');
+  const prepared = await preparePlaytest(c, id, input);
+  if (prepared instanceof Response) return prepared;
+  const { row, existingSession, actorUserId, history } = prepared;
 
   const runtime = await loadRuntimeServiceConfig(ctx);
   if (!runtime) {
@@ -947,31 +1003,11 @@ cardM1Routes.post('/cards/:id/playtest', zValidator('json', PlaytestRequestSchem
 
   const metaSummary = parseMetaSummary(row.metaReputationJson);
 
-  const linkedBookRows = await loadLinkedLorebooksForCard(ctx, id);
-  const playtestLorebooks = linkedBookRows.map((lb) => ({
-    id: lb.id,
-    name: lb.name,
-    scanDepth: lb.scanDepth,
-    entries: parseJsonArray<LorebookEntry>(lb.entriesJson),
-  }));
-
-  let effectiveHistory = input.history;
-  if (effectiveHistory.length === 0 && existingSession) {
-    const stored = parseJsonArray<{ role: 'user' | 'assistant'; content: string }>(
-      existingSession.messagesJson,
-    );
-    effectiveHistory = stored
-      .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
-      .slice(-50)
-      .map((m) => ({ role: m.role, content: m.content }));
-  }
+  const playtestLorebooks = await loadPlaytestLorebooks(ctx, id);
 
   const turnResult = await runPlaytestTurn(
     content,
-    {
-      ...input,
-      history: effectiveHistory,
-    },
+    { ...input, history },
     {
       llmPort,
       llmSlot: effectiveSlot,
