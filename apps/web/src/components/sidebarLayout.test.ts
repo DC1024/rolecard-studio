@@ -9,7 +9,7 @@ const appSource = readFileSync(resolve(__dirname, '../App.tsx'), 'utf8');
 const gallerySource = readFileSync(resolve(__dirname, 'CardGallery.tsx'), 'utf8');
 
 const asideTag = sidebarSource.match(/<aside[^>]*className=\{`([^`]*)`\}/)?.[1] ?? '';
-const mainTag = appSource.match(/<main className="([^"]*)"/)?.[1] ?? '';
+const mainTag = appSource.match(/<main className=\{`([^`]*)`\}/)?.[1] ?? '';
 
 describe('Sidebar is an overlay drawer, not a flex sibling of main', () => {
   it('positions the aside as a fixed overlay', () => {
@@ -34,7 +34,10 @@ describe('Sidebar is an overlay drawer, not a flex sibling of main', () => {
   });
 });
 
-describe('main area width is independent of the sidebar state', () => {
+describe('main area leaves room for the open desktop drawer', () => {
+  it('reserves a desktop gutter only while the drawer is open', () => {
+    expect(mainTag).toContain("sidebarOpen ? 'lg:pl-[300px]' : ''");
+  });
   it('does not wrap Sidebar and main in a flex row', () => {
     const sidebarIndex = appSource.indexOf('<Sidebar');
     const mainIndex = appSource.indexOf('<main');

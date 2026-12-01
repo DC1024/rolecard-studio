@@ -246,7 +246,7 @@ function StudioApp() {
         onClose={() => setSidebarOpen(false)}
       />
 
-      <main className="min-w-0 w-full p-4 sm:p-6">
+      <main className={`min-w-0 w-full p-4 sm:p-6 ${sidebarOpen ? 'lg:pl-[300px]' : ''}`}>
         <div className={view === 'gallery' ? 'mx-auto max-w-7xl space-y-4' : 'mx-auto max-w-5xl space-y-4'}>
           {view === 'gallery' && (
             <CardGallery
