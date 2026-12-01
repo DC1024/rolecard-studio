@@ -4,6 +4,7 @@ import type {
   AuthContextResponse,
   CardGeneratableField,
   CardImageUploadRequest,
+  CardRevisionComparison,
   CardRevisionSummary,
   CardType,
   CreatePortraitStylePresetInput,
@@ -803,6 +804,10 @@ export const api = {
       callbacks,
       '一键 AI 生成失败',
     );
+  },
+
+  compareCardRevision(id: string, revisionId: string): Promise<CardRevisionComparison> {
+    return requestJson(`/cards/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revisionId)}/compare`);
   },
 
   listCardRevisions(id: string): Promise<{ revisions: CardRevisionSummary[] }> {

@@ -2461,6 +2461,18 @@ describe('Server Enhancements (Batches 2 & 3)', () => {
     };
     expect(revListJson.revisions.length).toBeGreaterThanOrEqual(5);
     expect(revListJson.revisions[0]?.action).toBe('regenerate');
+    const revisionCompareUrl = `/api/v1/cards/${cardId}/revisions/${revListJson.revisions[0]!.id}/compare`;
+    const comparison = await app.request(revisionCompareUrl, { headers: { cookie: adminCookie } });
+    expect(comparison.status).toBe(200);
+    expect(await comparison.json()).toMatchObject({
+      currentVersion: afterRegenDetail.card.version,
+      changes: expect.arrayContaining([expect.objectContaining({
+        path: ['content', 'summary'], kind: 'changed', before: '语义精简后的简介',
+      })]),
+    });
+    expect((await app.request(`/api/v1/cards/${cardId}/revisions/missing/compare`, {
+      headers: { cookie: adminCookie },
+    })).status).toBe(404);
 
     const rollbackRes = await app.request(`/api/v1/cards/${cardId}/rollback`, {
       method: 'POST',
