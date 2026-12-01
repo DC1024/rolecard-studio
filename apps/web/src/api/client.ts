@@ -5,6 +5,8 @@ import type {
   CardGeneratableField,
   CardImageUploadRequest,
   CardRevisionComparison,
+  ExportPreflightFormat,
+  ExportPreflightResult,
   CardRevisionSummary,
   CardType,
   CreatePortraitStylePresetInput,
@@ -804,6 +806,10 @@ export const api = {
       callbacks,
       '一键 AI 生成失败',
     );
+  },
+
+  preflightExport(id: string, format: ExportPreflightFormat): Promise<ExportPreflightResult> {
+    return requestJson(`/cards/${encodeURIComponent(id)}/export/preflight?format=${format}`);
   },
 
   compareCardRevision(id: string, revisionId: string): Promise<CardRevisionComparison> {

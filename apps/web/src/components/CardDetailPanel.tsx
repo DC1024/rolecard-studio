@@ -3,6 +3,8 @@ import type {
   AutoApplyThreshold,
   CardGeneratableField,
   CardRevisionComparison,
+  ExportPreflightFormat,
+  ExportPreflightResult,
   CardRevisionSummary,
   DeclarativePluginManifest,
   ExportFormat,
@@ -202,6 +204,25 @@ export function CardDetailPanel({
   const [compressModalOpen, setCompressModalOpen] = useState(false);
   const [revisions, setRevisions] = useState<CardRevisionSummary[]>([]);
   const [revisionMenuOpen, setRevisionMenuOpen] = useState(false);
+  const [preflightFormat, setPreflightFormat] = useState<ExportPreflightFormat | null>(null);
+  const [preflight, setPreflight] = useState<ExportPreflightResult | null>(null);
+  const [preflightError, setPreflightError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPreflightFormat(null);
+  }, [card?.id, card?.updatedAt]);
+
+  useEffect(() => {
+    setPreflight(null);
+    setPreflightError(null);
+    if (!card?.id || !preflightFormat) return;
+    let active = true;
+    void api.preflightExport(card.id, preflightFormat).then(
+      (result) => { if (active) setPreflight(result); },
+      (err: unknown) => { if (active) setPreflightError(err instanceof Error ? err.message : '预检失败'); },
+    );
+    return () => { active = false; };
+  }, [card?.id, preflightFormat]);
   const [comparisonTarget, setComparisonTarget] = useState<CardRevisionSummary | null>(null);
   const [comparison, setComparison] = useState<CardRevisionComparison | null>(null);
   const [comparisonError, setComparisonError] = useState<string | null>(null);
@@ -1510,6 +1531,13 @@ export function CardDetailPanel({
                   </div>
 
                   <div className="space-y-2.5 text-xs">
+                    <div className="space-y-1 rounded border border-line-subtle p-2">
+                      <p className="font-medium text-content-primary">检查兼容性</p>
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" className="rounded border border-line px-2 py-1" onClick={() => { setExportMenuOpen(false); setPreflightFormat('tavern_png'); }}>检查 CCV3 PNG</button>
+                        <button type="button" className="rounded border border-line px-2 py-1" onClick={() => { setExportMenuOpen(false); setPreflightFormat('foundry_dnd5e_json'); }}>检查 Foundry Actor JSON</button>
+                      </div>
+                    </div>
                     <div>
                       <div className="mb-1 text-[10.5px] font-semibold uppercase tracking-wide text-content-muted">
                         SillyTavern / AI 酒馆对话
@@ -2827,6 +2855,35 @@ export function CardDetailPanel({
       )}
 
       {/* Regenerate confirmation modal */}
+      {preflightFormat && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+          <section role="dialog" aria-modal="true" aria-label="导出兼容性预检" className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-md border border-line bg-elevated p-4 text-content-primary">
+            <div className="flex items-center justify-between gap-4">
+              <h2 className="font-semibold">导出兼容性预检</h2>
+              <button type="button" autoFocus onClick={() => setPreflightFormat(null)} className="rounded border border-line px-2 py-1 text-xs">关闭</button>
+            </div>
+            <div className="my-3 space-y-2 text-sm">
+              {preflightError && <p role="alert" className="text-status-danger">{preflightError}</p>}
+              {!preflight && !preflightError && <p role="status">正在检查…</p>}
+              {preflight?.format === 'tavern_png' && (
+                <>
+                  <p>{preflight.imageSource === 'portrait' ? '将保留 PNG 立绘。' : '将使用默认 PNG 底图，因为当前没有可用的 PNG 立绘。'}</p>
+                  <p>{preflight.lorebookEntryCount ? `将合并 ${preflight.lorebookEntryCount} 条世界书词条。` : '本次文件没有可合并的世界书词条。'}</p>
+                </>
+              )}
+              {preflight?.format === 'foundry_dnd5e_json' && (
+                <>
+                  <p>{preflight.hasDnd5eData ? '将映射已有的 D&D 5e 数值。' : '缺少 D&D 5e 数值，Actor 将使用默认数值。'}</p>
+                  <p>{ { token: '将引用 Token 图像。', portrait: '将引用主立绘。', default: '将使用 Foundry 默认头像。' }[preflight.imageSource]}</p>
+                  {preflight.imageSource !== 'default' && <p className="break-all">图像路径 {preflight.imagePath}。请确认 Foundry 可访问该路径，必要时上传图像并替换路径。</p>}
+                </>
+              )}
+            </div>
+            <button type="button" onClick={() => { handleExport(preflightFormat); setPreflightFormat(null); }} className="rounded border border-line px-3 py-1.5 text-sm">下载文件</button>
+          </section>
+        </div>
+      )}
+
       {comparisonRevisionId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
           <section role="dialog" aria-modal="true" aria-label="角色卡版本对比" className="max-h-[85vh] w-full max-w-4xl overflow-y-auto rounded-md border border-line bg-elevated p-4 text-content-primary">
