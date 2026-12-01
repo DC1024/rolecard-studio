@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
+import { pathToFileURL } from 'node:url';
 
 /**
  * 独立 Webhook 验签接收端示例（适用于游戏客户端 / 自建游戏后端 / Obsidian Bridge）
@@ -17,7 +18,7 @@ export function verifyRoleCardWebhook(rawBody, signatureHeader, secret) {
   return timingSafeEqual(a, b);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.WEBHOOK_PORT || 4010);
   const secret = process.env.ROLECARD_WEBHOOK_SECRET || '';
   if (!secret) {
