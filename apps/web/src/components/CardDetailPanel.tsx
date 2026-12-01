@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type {
   AutoApplyThreshold,
   CardGeneratableField,
+  CardRevisionComparison,
   CardRevisionSummary,
   DeclarativePluginManifest,
   ExportFormat,
@@ -201,6 +202,23 @@ export function CardDetailPanel({
   const [compressModalOpen, setCompressModalOpen] = useState(false);
   const [revisions, setRevisions] = useState<CardRevisionSummary[]>([]);
   const [revisionMenuOpen, setRevisionMenuOpen] = useState(false);
+  const [comparisonTarget, setComparisonTarget] = useState<CardRevisionSummary | null>(null);
+  const [comparison, setComparison] = useState<CardRevisionComparison | null>(null);
+  const [comparisonError, setComparisonError] = useState<string | null>(null);
+  const comparisonCardId = card?.id;
+  const comparisonRevisionId = comparisonTarget?.cardId === comparisonCardId ? comparisonTarget?.id : undefined;
+
+  useEffect(() => {
+    setComparison(null);
+    setComparisonError(null);
+    if (!comparisonCardId || !comparisonRevisionId) return;
+    let active = true;
+    void api.compareCardRevision(comparisonCardId, comparisonRevisionId).then(
+      (result) => { if (active) setComparison(result); },
+      (err: unknown) => { if (active) setComparisonError(err instanceof Error ? err.message : '对比失败'); },
+    );
+    return () => { active = false; };
+  }, [comparisonCardId, comparisonRevisionId, card?.version, card?.updatedAt]);
   const [expandedSourceIndices, setExpandedSourceIndices] = useState<number[]>([]);
 
   useEffect(() => {
@@ -1275,9 +1293,9 @@ export function CardDetailPanel({
               </button>
             )}
 
-            {canUpdate && !editing && (
+            {!editing && (canUpdate || revisions.length > 0) && (
               <div className="relative flex items-center">
-                <button
+                {canUpdate && <button
                   type="button"
                   disabled={busyAction !== null || revisions.length === 0}
                   onClick={() => void handleRollback(revisions[0]?.id)}
@@ -1294,7 +1312,7 @@ export function CardDetailPanel({
                     <Undo2 className="h-3.5 w-3.5" />
                   )}
                   撤回上一版
-                </button>
+                </button>}
                 <button
                   type="button"
                   disabled={busyAction !== null || revisions.length === 0}
@@ -1350,11 +1368,18 @@ export function CardDetailPanel({
                             </div>
                             <button
                               type="button"
+                              onClick={() => { setComparisonTarget(rev); setRevisionMenuOpen(false); }}
+                              className="shrink-0 rounded-sm border border-line bg-canvas px-2 py-1 text-[11px] hover:border-accent"
+                            >
+                              与当前版对比
+                            </button>
+                            {canUpdate && <button
+                              type="button"
                               onClick={() => void handleRollback(rev.id)}
                               className="shrink-0 rounded-sm border border-line bg-canvas px-2 py-1 text-[11px] font-medium text-content-primary hover:border-accent hover:text-accent"
                             >
                               恢复
-                            </button>
+                            </button>}
                           </div>
                         ))}
                       </div>
@@ -2802,6 +2827,38 @@ export function CardDetailPanel({
       )}
 
       {/* Regenerate confirmation modal */}
+      {comparisonRevisionId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+          <section role="dialog" aria-modal="true" aria-label="角色卡版本对比" className="max-h-[85vh] w-full max-w-4xl overflow-y-auto rounded-md border border-line bg-elevated p-4 text-content-primary">
+            <div className="flex items-center justify-between gap-4">
+              <h2 className="font-semibold">角色卡版本对比</h2>
+              <button type="button" autoFocus onClick={() => setComparisonTarget(null)} className="rounded border border-line px-2 py-1 text-xs">关闭</button>
+            </div>
+            {comparisonError && <p role="alert" className="my-3 text-sm text-status-danger">{comparisonError}</p>}
+            {!comparison && !comparisonError && <p role="status" className="my-3 text-sm">正在加载对比…</p>}
+            {comparison && (
+              <div className="mt-3 space-y-2 text-sm">
+                <p>{comparisonTarget?.summary || comparisonTarget?.action} → 当前第 {comparison.currentVersion} 版</p>
+                {comparison.changes.length === 0 && <p>没有字段变化</p>}
+                {comparison.changes.map((change) => (
+                  <details key={JSON.stringify(change.path)} className="rounded border border-line p-2">
+                    <summary className="cursor-pointer break-words">{change.path.join(' / ')} · {{ added: '新增', removed: '删除', changed: '修改' }[change.kind]}</summary>
+                    <div className="mt-2 grid min-w-0 gap-2 md:grid-cols-2">
+                      {([['历史值', change.before], ['当前值', change.after]] as const).map(([label, value]) => (
+                        <div key={label} className="min-w-0 rounded bg-subtle p-2">
+                          <p className="font-medium">{label}</p>
+                          <pre className="whitespace-pre-wrap break-words text-xs">{value === undefined ? '—' : typeof value === 'string' ? value : JSON.stringify(value, null, 2)}</pre>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
       {regenerateModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
           <div className="w-full max-w-md rounded-lg border border-line bg-elevated p-5 shadow-2xl">
