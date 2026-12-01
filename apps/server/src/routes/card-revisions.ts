@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { zValidator } from '@hono/zod-validator';
-import { RollbackCardRequestSchema } from '@rolecard/shared';
-import { desc, eq, inArray, sql } from 'drizzle-orm';
+import { RollbackCardRequestSchema, type CardRevisionComparison } from '@rolecard/shared';
+import { isDeepStrictEqual } from 'node:util';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { getNow, type ServerContext } from '../context.js';
 import { roleCardRevisions, roleCards } from '../db/schema.js';
@@ -85,6 +86,64 @@ cardRevisionsRoutes.get('/cards/:id/revisions', async (c) => {
     .limit(MAX_REVISIONS_PER_CARD);
 
   return c.json({ revisions: rows });
+});
+
+type Snapshot = Pick<typeof roleCardRevisions.$inferSelect,
+  'characterName' | 'cardType' | 'contentJson' | 'tagsJson' | 'lockedFieldsJson'>;
+
+function comparableSnapshot(row: Snapshot) {
+  const sortedSet = (raw: string | null) => [...new Set(JSON.parse(raw ?? '[]') as string[])].sort();
+  const content = JSON.parse(row.contentJson) as Record<string, unknown>;
+  // Tags are represented separately from the editable card content.
+  delete content.tags;
+  return {
+    characterName: row.characterName,
+    cardType: row.cardType,
+    content,
+    tags: sortedSet(row.tagsJson),
+    lockedFields: sortedSet(row.lockedFieldsJson),
+  };
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function compareFields(before: Record<string, unknown>, after: Record<string, unknown>, path: string[] = []): CardRevisionComparison['changes'] {
+  const changes: CardRevisionComparison['changes'] = [];
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const fieldPath = [...path, key];
+    if (!Object.hasOwn(before, key)) changes.push({ path: fieldPath, kind: 'added', after: after[key] });
+    else if (!Object.hasOwn(after, key)) changes.push({ path: fieldPath, kind: 'removed', before: before[key] });
+    else {
+      const previous = before[key];
+      const current = after[key];
+      if (isDeepStrictEqual(previous, current)) continue;
+      if (isObject(previous) && isObject(current)) changes.push(...compareFields(previous, current, fieldPath));
+      else changes.push({ path: fieldPath, kind: 'changed', before: previous, after: current });
+    }
+  }
+  return changes;
+}
+
+cardRevisionsRoutes.get('/cards/:id/revisions/:revisionId/compare', async (c) => {
+  const denied = guardPermission(c, 'card:read');
+  if (denied) return denied;
+
+  const { id, revisionId } = c.req.param();
+  const { db } = c.get('ctx');
+  const [result] = await db.select({ current: roleCards, previous: roleCardRevisions })
+    .from(roleCards)
+    .leftJoin(roleCardRevisions, and(eq(roleCardRevisions.cardId, roleCards.id), eq(roleCardRevisions.id, revisionId)))
+    .where(eq(roleCards.id, id))
+    .limit(1);
+  if (!result) return c.json({ error: { code: 'CARD_NOT_FOUND', message: '角色卡不存在' } }, 404);
+  if (!result.previous) return c.json({ error: { code: 'REVISION_NOT_FOUND', message: '历史版本不存在' } }, 404);
+
+  return c.json<CardRevisionComparison>({
+    currentVersion: result.current.version,
+    changes: compareFields(comparableSnapshot(result.previous), comparableSnapshot(result.current)),
+  });
 });
 
 cardRevisionsRoutes.post(

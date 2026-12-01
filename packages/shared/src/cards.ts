@@ -151,6 +151,16 @@ export const CardRevisionSummarySchema = z.object({
 });
 export type CardRevisionSummary = z.infer<typeof CardRevisionSummarySchema>;
 
+export interface CardRevisionComparison {
+  currentVersion: number;
+  changes: {
+    path: string[];
+    kind: 'added' | 'removed' | 'changed';
+    before?: unknown;
+    after?: unknown;
+  }[];
+}
+
 export const RollbackCardRequestSchema = z.object({
   revisionId: z.string().trim().min(1).optional(),
 });
