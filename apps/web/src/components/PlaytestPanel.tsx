@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import type {
+  HitLorebookDebugItem,
   PlaytestHistoryItem,
+  PlaytestLorebookPreviewResponse,
   PlaytestResponse,
   PlaytestSessionDto,
   PlaytestSessionSummaryDto,
@@ -44,6 +46,22 @@ interface ChatTurn {
     PlaytestResponse,
     'hitLorebooks' | 'metaInjected' | 'trpgSystemInjected' | 'usedModel'
   >;
+}
+
+type PreviewState =
+  | { status: 'loading' }
+  | { status: 'ready'; data: PlaytestLorebookPreviewResponse }
+  | { status: 'error'; message: string };
+
+function describeLorebookHit(hit: HitLorebookDebugItem): string {
+  if (hit.mode === 'blue_constant') return '蓝灯 · 常驻';
+  const keyword = `绿灯 · 「${hit.matchedKeyword ?? ''}」`;
+  switch (hit.source?.kind) {
+    case 'current': return `${keyword} · 当前输入`;
+    case 'history': return `${keyword} · 倒数第 ${hit.source.distance} 条历史消息`;
+    case 'cross_message': return `${keyword} · 跨消息匹配`;
+    default: return keyword;
+  }
 }
 
 function toChatTurns(messages: PlaytestStoredMessage[]): ChatTurn[] {
@@ -110,6 +128,15 @@ export function PlaytestPanel({
   const [mutatingSessionId, setMutatingSessionId] = useState<string | null>(null);
 
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const [preview, setPreview] = useState<PreviewState | null>(null);
+  const previewRequestId = useRef(0);
+
+  useLayoutEffect(() => {
+    setPreview(null);
+    return () => {
+      previewRequestId.current += 1;
+    };
+  }, [selectedCard?.id, activeSessionId, loadingSessionId, inputText, messages, canPlaytest]);
 
   const applySessionDetail = useCallback(
     (session: PlaytestSessionDto, greetingCount: number) => {
@@ -293,15 +320,34 @@ export function PlaytestPanel({
     }
   };
 
+  const getDraft = () => ({
+    message: inputText.trim(),
+    history: messages.map(({ role, content }): PlaytestHistoryItem => ({ role, content })),
+    ...(activeSessionId ? { sessionId: activeSessionId } : {}),
+  });
+
+  const handlePreview = async () => {
+    if (!selectedCard || !canPlaytest || sending || loadingSessionId || preview?.status === 'loading') return;
+    const draft = getDraft();
+    if (!draft.message) return;
+
+    const requestId = ++previewRequestId.current;
+    setPreview({ status: 'loading' });
+    try {
+      const data = await api.previewPlaytestLorebooks(selectedCard.id, draft);
+      if (requestId === previewRequestId.current) setPreview({ status: 'ready', data });
+    } catch (err) {
+      if (requestId === previewRequestId.current) {
+        setPreview({ status: 'error', message: err instanceof Error ? err.message : '预览请求失败' });
+      }
+    }
+  };
+
   const handleSend = async (e: FormEvent) => {
     e.preventDefault();
-    const msg = inputText.trim();
+    const draft = getDraft();
+    const msg = draft.message;
     if (!msg || !canPlaytest || sending) return;
-
-    const history: PlaytestHistoryItem[] = messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
 
     setInputText('');
     setError(null);
@@ -310,9 +356,7 @@ export function PlaytestPanel({
 
     try {
       const res = await api.playtestCard(selectedCard.id, {
-        message: msg,
-        history,
-        ...(activeSessionId ? { sessionId: activeSessionId } : {}),
+        ...draft,
         userName: userName.trim() || '旅行者',
         userPersona: userPersona.trim(),
         greetingIndex,
@@ -806,8 +850,16 @@ export function PlaytestPanel({
               placeholder={
                 canPlaytest ? `以「${userName || '旅行者'}」的身份发送对话...` : '当前权限不可试聊'
               }
-              className="h-9 flex-1 rounded-sm border border-line bg-surface px-3 text-xs text-content-primary outline-none focus:border-accent"
+              className="h-9 min-w-0 flex-1 rounded-sm border border-line bg-surface px-3 text-xs text-content-primary outline-none focus:border-accent"
             />
+            <button
+              type="button"
+              onClick={() => void handlePreview()}
+              disabled={!canPlaytest || sending || !!loadingSessionId || !inputText.trim() || preview?.status === 'loading'}
+              className="h-9 shrink-0 rounded-sm border border-line bg-surface px-2 text-xs text-content-primary hover:bg-subtle disabled:opacity-50"
+            >
+              预览触发
+            </button>
             <button
               type="submit"
               disabled={!canPlaytest || sending || !inputText.trim()}
@@ -817,6 +869,27 @@ export function PlaytestPanel({
               发送
             </button>
           </div>
+          {preview && (
+            <div role="status" aria-label="世界书触发预览" className="mt-2 max-h-40 space-y-2 overflow-y-auto rounded-sm border border-line-subtle bg-subtle p-2 text-xs text-content-secondary">
+              {preview.status === 'loading' && <p>正在预览世界书触发…</p>}
+              {preview.status === 'error' && <p className="text-status-danger">{preview.message}，可再次点击「预览触发」重试。</p>}
+              {preview.status === 'ready' && preview.data.lorebooks.length === 0 && <p>未关联世界书</p>}
+              {preview.status === 'ready' && preview.data.lorebooks.map((book) => (
+                <div key={book.id}>
+                  <p className="font-semibold text-content-primary">{book.name} · 扫描深度 {book.scanDepth}</p>
+                  {book.hits.length === 0 ? (
+                    <p>本轮无命中</p>
+                  ) : (
+                    <ul className="space-y-1">
+                      {book.hits.map((hit) => (
+                        <li key={hit.uid} className="break-words">{hit.comment} · {describeLorebookHit(hit)}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </form>
       </div>
     </section>

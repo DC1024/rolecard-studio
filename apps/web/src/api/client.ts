@@ -24,6 +24,8 @@ import type {
   LorebookEntry,
   MaskedServiceConfig,
   NotificationChannelDto,
+  PlaytestLorebookPreviewRequest,
+  PlaytestLorebookPreviewResponse,
   PlaytestRequest,
   PlaytestResponse,
   PlaytestSessionDto,
@@ -647,6 +649,16 @@ export const api = {
     return requestJson(`/cards/${encodeURIComponent(id)}/compress`, {
       method: 'POST',
       body: JSON.stringify({ targetMaxTokens }),
+    });
+  },
+
+  previewPlaytestLorebooks(
+    id: string,
+    input: PlaytestLorebookPreviewRequest,
+  ): Promise<PlaytestLorebookPreviewResponse> {
+    return requestJson(`/cards/${encodeURIComponent(id)}/playtest/preview`, {
+      method: 'POST',
+      body: JSON.stringify(input),
     });
   },
 
