@@ -15,17 +15,33 @@ permissions:
   contents: write
   packages: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   NODE_VERSION: '22.22.2'
   PNPM_VERSION: '9.15.4'
 
 jobs:
+  ci:
+    name: CI Gate
+    uses: ./.github/workflows/ci.yml
+
   docker-ghcr:
     name: Build & Push Docker Image (GHCR Only)
+    needs: [ci]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Compute lowercase image name
+        id: img
+        run: echo "name=ghcr.io/${REPO,,}" >> "$GITHUB_OUTPUT"
+        env:
+          REPO: ${{ github.repository }}
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -44,7 +60,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/rolecard-studio
+          images: ${{ steps.img.outputs.name }}
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -64,10 +80,12 @@ jobs:
 
   windows-installer:
     name: Build Windows Installer (.exe + .zip)
+    needs: [ci]
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -75,14 +93,14 @@ jobs:
           version: ${{ env.PNPM_VERSION }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: pnpm
 
       - name: Install & Build Monorepo
         run: |
-          pnpm install --frozen-lockfile || pnpm install
+          pnpm install --frozen-lockfile
           pnpm build
           pnpm typecheck
           pnpm test
@@ -99,6 +117,40 @@ jobs:
           Remove-Item $nodeZip -Force
           Remove-Item "release\node-tmp" -Recurse -Force
 
+      - name: Smoke test portable bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tmpData = Join-Path $env:RUNNER_TEMP 'rolecard-win-smoke'
+          New-Item -ItemType Directory -Force -Path $tmpData | Out-Null
+          $env:PORT = '13001'
+          $env:HOST = '127.0.0.1'
+          $env:ROLECARD_DATA_DIR = $tmpData
+          $env:ROLECARD_WEB_DIST = (Resolve-Path 'release\bundle\app\public').Path
+          $env:ROLECARD_ENABLE_SCHEDULER = 'false'
+          $proc = Start-Process -FilePath 'release\bundle\runtime\node.exe' -ArgumentList 'release\bundle\app\apps\server\dist\index.js' -PassThru -NoNewWindow
+          try {
+            $ok = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $resp = Invoke-WebRequest -Uri 'http://127.0.0.1:13001/api/v1/health' -UseBasicParsing -TimeoutSec 2
+                if ($resp.StatusCode -eq 200) {
+                  Write-Host "Windows bundle smoke passed: $($resp.Content)"
+                  $ok = $true
+                  break
+                }
+              } catch {
+                Start-Sleep -Milliseconds 500
+              }
+            }
+            if (-not $ok) { throw 'Windows portable bundle health check timed out' }
+          } finally {
+            if ($proc -and -not $proc.HasExited) {
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item $tmpData -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Package Portable ZIP & Compile Inno Setup EXE
         shell: pwsh
         run: |
@@ -114,7 +166,7 @@ jobs:
           & $isccPath "/DMyAppVersion=$ver" "scripts\installer.iss"
 
       - name: Upload Windows Installer Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-installers
           path: |
@@ -123,10 +175,12 @@ jobs:
 
   linux-installer:
     name: Build Linux Installer (.deb + .tar.gz)
+    needs: [ci]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -134,14 +188,14 @@ jobs:
           version: ${{ env.PNPM_VERSION }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: pnpm
 
       - name: Install & Build Monorepo
         run: |
-          pnpm install --frozen-lockfile || pnpm install
+          pnpm install --frozen-lockfile
           pnpm build
           pnpm typecheck
           pnpm test
@@ -157,6 +211,24 @@ jobs:
           chmod +x release/bundle/runtime/bin/node
           rm -rf "${NODE_TAR}" release/node-tmp
 
+      - name: Smoke test portable bundle
+        run: |
+          TMP_DATA="$(mktemp -d)"
+          PORT=13001 HOST=127.0.0.1 ROLECARD_DATA_DIR="$TMP_DATA" ROLECARD_WEB_DIST="$PWD/release/bundle/app/public" ROLECARD_ENABLE_SCHEDULER=false \
+            ./release/bundle/runtime/bin/node release/bundle/app/apps/server/dist/index.js >/tmp/bundle-smoke.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true; rm -rf "$TMP_DATA"' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:13001/api/v1/health; then
+              echo ""
+              echo "Linux bundle smoke passed"
+              exit 0
+            fi
+            sleep 0.5
+          done
+          cat /tmp/bundle-smoke.log || true
+          exit 1
+
       - name: Build Linux .deb and .tar.gz
         run: |
           VER="${GITHUB_REF_NAME#v}"
@@ -167,7 +239,7 @@ jobs:
           ./scripts/build-linux-packages.sh "$VER"
 
       - name: Upload Linux Installer Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: linux-installers
           path: |
@@ -176,18 +248,19 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: [docker-ghcr, windows-installer, linux-installer]
+    needs: [ci, docker-ghcr, windows-installer, linux-installer]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Download Windows Installers
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: windows-installers
           path: dist-release
 
       - name: Download Linux Installers
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: linux-installers
           path: dist-release

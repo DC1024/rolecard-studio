@@ -12,7 +12,7 @@ COPY packages/mcp/package.json packages/mcp/tsconfig.json ./packages/mcp/
 COPY apps/server/package.json apps/server/tsconfig.json ./apps/server/
 COPY apps/web/package.json apps/web/tsconfig.json ./apps/web/
 
-RUN pnpm install --frozen-lockfile || pnpm install
+RUN pnpm install --frozen-lockfile
 
 COPY packages ./packages
 COPY apps ./apps
