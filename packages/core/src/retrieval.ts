@@ -59,8 +59,9 @@ export function extractReadableHtml(html: string): ExtractedArticle | null {
   const reader = new Readability(doc as unknown as ConstructorParameters<typeof Readability>[0]);
   const article = reader.parse();
 
-  if (article && article.textContent.trim().length > 0) {
-    const cleaned = normalizeWhitespace(article.textContent);
+  const rawText = article?.textContent ?? '';
+  if (article && rawText.trim().length > 0) {
+    const cleaned = normalizeWhitespace(rawText);
     return {
       title: article.title?.trim() || doc.title?.trim() || '未命名网页',
       textContent: cleaned,
