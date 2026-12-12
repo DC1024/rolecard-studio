@@ -24,10 +24,5 @@
   "engines": {
     "node": ">=22.0.0",
     "pnpm": ">=9.0.0"
-  },
-  "pnpm": {
-    "overrides": {
-      "cross-spawn": ">=7.1.0"
-    }
   }
 }
