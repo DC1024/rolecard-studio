@@ -254,13 +254,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Download Windows Installers
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: windows-installers
           path: dist-release
 
       - name: Download Linux Installers
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: linux-installers
           path: dist-release
