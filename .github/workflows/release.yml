@@ -44,7 +44,7 @@ jobs:
           REPO: ${{ github.repository }}
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -68,7 +68,7 @@ jobs:
             type=sha,prefix=sha-
 
       - name: Build and push Docker image to GHCR
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: true
@@ -254,13 +254,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Download Windows Installers
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: windows-installers
           path: dist-release
 
       - name: Download Linux Installers
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: linux-installers
           path: dist-release
