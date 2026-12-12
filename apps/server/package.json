@@ -16,7 +16,7 @@
     "@rolecard/core": "workspace:*",
     "@rolecard/shared": "workspace:*",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.6.20",
+    "hono": "^4.13.24",
     "zod": "^3.24.2"
   }
 }
