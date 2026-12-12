@@ -1,5 +1,5 @@
 # Multi-stage production Dockerfile for RoleCard Studio (GHCR)
-FROM --platform=$BUILDPLATFORM node:22-alpine AS builder
+FROM --platform=$BUILDPLATFORM node:25-alpine AS builder
 WORKDIR /app
 
 RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
@@ -22,7 +22,7 @@ COPY README.md ./
 
 RUN pnpm -r build && node scripts/build-bundle.mjs
 
-FROM node:22-alpine AS runner
+FROM node:25-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
