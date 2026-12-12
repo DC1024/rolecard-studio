@@ -3,15 +3,29 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
+  workflow_dispatch:
+  workflow_call:
+  schedule:
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify:
+    name: Build, Typecheck, Lint & Unit Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -19,19 +33,97 @@ jobs:
           version: 9.15.4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: '22'
           cache: pnpm
 
-      - name: Check workspace
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build, typecheck, lint, test & bundle
         run: |
-          if [ -f package.json ]; then
-            pnpm install --frozen-lockfile || pnpm install
-            pnpm build
-            pnpm typecheck
-            pnpm lint
-            pnpm test
-          else
-            echo "Baseline docs verified."
+          pnpm build
+          pnpm typecheck
+          pnpm lint
+          pnpm test
+          pnpm bundle
+
+      - name: Lint packaging shell scripts
+        run: |
+          bash -n scripts/build-linux-packages.sh
+          shellcheck --severity=error scripts/build-linux-packages.sh
+
+  security-audit:
+    name: Dependency Security Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - name: Audit production dependencies (critical gate)
+        run: pnpm audit --prod --audit-level=critical
+
+      - name: Audit all dependencies (advisory report)
+        run: pnpm audit --audit-level=high || true
+
+  docker-e2e-smoke:
+    name: Docker Build, E2E Smoke & Trivy Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Build Docker image
+        run: docker build -t rolecard-studio:ci .
+
+      - name: Install Playwright Chromium for smoke test
+        run: |
+          mkdir -p /tmp/pw-smoke
+          npm install --prefix /tmp/pw-smoke --no-save playwright
+          /tmp/pw-smoke/node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Run container and execute Playwright E2E smoke
+        run: |
+          docker run -d --name rolecard-ci -p 13000:3000 \
+            -e ROLECARD_ADMIN_USER=admin \
+            -e ROLECARD_ADMIN_PASSWORD=ci-smoke-pass \
+            -e ROLECARD_ENABLE_SCHEDULER=false \
+            rolecard-studio:ci
+          trap 'docker rm -f rolecard-ci 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:13000/api/v1/health >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$ready" -ne 1 ]; then
+            docker logs rolecard-ci || true
+            exit 1
           fi
+          NODE_PATH=/tmp/pw-smoke/node_modules BASE_URL=http://127.0.0.1:13000 node scripts/ci-e2e-smoke.cjs
+
+      - name: Trivy image vulnerability scan (advisory)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.58.2 image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 0 rolecard-studio:ci
